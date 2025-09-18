@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Upload to R2 Demo</title>
+</head>
+<body>
+  <h2>Upload video to Cloudflare R2 (chunked)</h2>
+  <input type="file" id="fileInput">
+  <button onclick="uploadFile()">Upload</button>
+
+  <h2>Video Player</h2>
+  <video id="videoPlayer" width="640" controls></video>
+
+  <script>
+    const CHUNK_SIZE = 5 * 1024 * 1024; // 2MB
+
+    async function uploadFile() {
+      const file = document.getElementById("fileInput").files[0];
+      if (!file) {
+        alert("Chọn file trước!");
+        return;
+      }
+
+      // Step 1: Init upload
+      let res = await fetch(`http://localhost:8000/init-upload/?filename=${file.name}`, { method: "POST" });
+      let { upload_id } = await res.json();
+
+      let parts = [];
+      let partNumber = 1;
+
+      for (let start = 0; start < file.size; start += CHUNK_SIZE) {
+        let end = Math.min(start + CHUNK_SIZE, file.size);
+        let chunk = file.slice(start, end);
+
+        // Step 2: Xin presigned URL
+        let signRes = await fetch(`http://localhost:8000/sign-part?filename=${file.name}&upload_id=${upload_id}&part_number=${partNumber}`);
+        let { url } = await signRes.json();
+
+        // Step 3: Upload chunk trực tiếp lên R2
+        let uploadRes = await fetch(url, { method: "PUT", body: chunk });
+        let etag = uploadRes.headers.get("ETag").replace(/"/g, "");
+
+        parts.push({ ETag: etag, PartNumber: partNumber });
+        console.log(`Uploaded part ${partNumber}`);
+        partNumber++;
+      }
+
+      // Step 4: Hoàn tất upload
+      await fetch(`http://localhost:8000/complete-upload/?filename=${file.name}&upload_id=${upload_id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parts),
+      });
+
+      console.log("Upload complete!");
+
+      // Step 5: Play video
+      let videoRes = await fetch(`http://localhost:8000/get-video/${file.name}`);
+      let { url } = await videoRes.json();
+      document.getElementById("videoPlayer").src = url;
+    }
+  </script>
+</body>
+</html>
